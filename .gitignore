@@ -5,3 +5,7 @@ backups/
 *.db
 *.db-wal
 *.db-shm
+*.zip
+*.tar
+*.tar.gz
+*.pdf

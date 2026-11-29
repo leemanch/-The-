@@ -37,15 +37,17 @@ a {
   text-decoration: none;
 }
 .brand img {
-  width: clamp(100px, 30vw, 140px);
+  width: clamp(130px, 40vw, 174px);
   height: auto;
-  transform: translateY(clamp(7px, calc(3vw - 4px), 9px));
   mix-blend-mode: screen;
 }
 .review-comment {
   font-size: .875rem;
   font-weight: 400;
 }
+.filters { display: grid; gap: 12px; margin: 20px 0; }
+.filters label { min-width: 0; }
+.filters select { display: block; width: 100%; margin-top: 6px; border: 1px solid #555; border-radius: 8px; background: #191919; color: white; padding: 12px; font: inherit; }
 .avatar {
   display: grid;
   place-items: center;

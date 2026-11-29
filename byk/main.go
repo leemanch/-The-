@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS catalog(name TEXT NOT NULL, folded TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS dishes(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, name TEXT NOT NULL, taste INTEGER CHECK(taste BETWEEN 1 AND 10), looks INTEGER CHECK(looks BETWEEN 1 AND 10), comment TEXT NOT NULL DEFAULT '', rated INTEGER);
 CREATE INDEX IF NOT EXISTS user_dishes ON dishes(uid,rated,id);
 CREATE INDEX IF NOT EXISTS recent ON dishes(rated DESC,id DESC);
+CREATE TABLE IF NOT EXISTS admins(uid INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS notes(uid INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS favorites(id INTEGER PRIMARY KEY, uid INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, name TEXT NOT NULL, comment TEXT NOT NULL, UNIQUE(uid,name));
 `
 
 func main() {
@@ -57,6 +60,10 @@ func main() {
 	_, err = db.Exec(schema)
 	must(err)
 	must(seedCatalog())
+	if len(os.Args) == 2 && os.Args[1] == "set-admin" {
+		must(configureAdmin())
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "import" {
 		must(importCatalog(os.Args[2]))
 		return
@@ -68,6 +75,11 @@ func main() {
 	mux.HandleFunc("GET /api/state", state)
 	mux.HandleFunc("GET /api/catalog", catalog)
 	mux.HandleFunc("GET /api/reviews", reviews)
+	mux.HandleFunc("GET /api/authors", authors)
+	mux.HandleFunc("GET /api/personal", personal)
+	for path, fn := range map[string]action{"note": saveNote, "favorite": saveFavorite, "favorite/remove": removeFavorite, "admin/edit": adminEdit, "admin/delete": adminDelete} {
+		mux.HandleFunc("POST /api/"+path, post(path, fn))
+	}
 	for route, fn := range map[string]action{"register": register, "login": login, "logout": logout, "delete": removeUser, "add": add, "rate": rate, "remove": removeDish, "reviews/edit": editReview, "reviews/delete": deleteReview} {
 		mux.HandleFunc("POST /api/"+route, post(route, fn))
 	}
@@ -111,7 +123,7 @@ func seedCatalog() error {
 	if _, err = tx.Exec("CREATE TABLE IF NOT EXISTS seeds(name TEXT PRIMARY KEY)"); err != nil {
 		return err
 	}
-	result, err := tx.Exec("INSERT OR IGNORE INTO seeds VALUES('kaluga-kirova-20261124')")
+	result, err := tx.Exec("INSERT OR IGNORE INTO seeds VALUES('kaluga-kirova-20261129')")
 	if err != nil {
 		return err
 	}
@@ -120,6 +132,9 @@ func seedCatalog() error {
 		return err
 	}
 	if added > 0 {
+		if _, err = tx.Exec("UPDATE OR IGNORE catalog SET folded=replace(folded,'ё','е'); DELETE FROM catalog WHERE instr(folded,'ё')>0"); err != nil {
+			return err
+		}
 		if err = readCatalog(tx, strings.NewReader(initialCatalog)); err != nil {
 			return err
 		}
@@ -157,7 +172,7 @@ func readCatalog(tx *sql.Tx, source io.Reader) error {
 		if !utf8.ValidString(s) || !valid(s, 200) {
 			return fmt.Errorf("строка %d: требуется 1–200 символов UTF-8", line)
 		}
-		if _, e := tx.Exec("INSERT OR IGNORE INTO catalog(name,folded) VALUES(?,?)", s, strings.ToLower(s)); e != nil {
+		if _, e := tx.Exec("INSERT OR IGNORE INTO catalog(name,folded) VALUES(?,?)", s, fold(s)); e != nil {
 			return e
 		}
 	}
@@ -165,9 +180,9 @@ func readCatalog(tx *sql.Tx, source io.Reader) error {
 }
 
 type input struct {
-	First, Last, Password, Name, Comment string
-	Other                                bool
-	ID, Taste, Looks                     int
+	First, Last, Password, Name, Comment, Day string
+	Other                                     bool
+	ID, Taste, Looks                          int
 }
 type problem struct {
 	status int
@@ -212,6 +227,12 @@ func post(route string, fn action) http.HandlerFunc {
 				return
 			}
 		}
+		if strings.HasPrefix(route, "admin/") {
+			if err := requireAdmin(uid); err != nil {
+				respond(w, nil, err)
+				return
+			}
+		}
 		respond(w, map[string]bool{"ok": true}, fn(w, r, uid, i))
 	}
 }
@@ -249,7 +270,8 @@ func state(w http.ResponseWriter, r *http.Request) {
 	}
 	var first, last string
 	var created int64
-	e = db.QueryRow("SELECT first,last,created FROM users WHERE id=?", uid).Scan(&first, &last, &created)
+	var admin bool
+	e = db.QueryRow("SELECT first,last,created,EXISTS(SELECT 1 FROM admins WHERE uid=users.id) FROM users WHERE id=?", uid).Scan(&first, &last, &created, &admin)
 	if e != nil {
 		respond(w, nil, e)
 		return
@@ -269,11 +291,24 @@ func state(w http.ResponseWriter, r *http.Request) {
 		}
 		q = append(q, d)
 	}
-	respond(w, map[string]any{"first": first, "last": last, "created": created, "queue": q}, rows.Err())
+	respond(w, map[string]any{"first": first, "last": last, "created": created, "queue": q, "admin": admin}, rows.Err())
+}
+func fold(s string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "ё", "е")
 }
 func catalog(w http.ResponseWriter, r *http.Request) {
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	rows, e := db.Query("SELECT name FROM catalog WHERE instr(folded,?)=1 ORDER BY folded LIMIT 12", q)
+	q := fold(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(q) > 200 {
+		respond(w, []string{}, nil)
+		return
+	}
+	query := "SELECT name FROM catalog WHERE 1=1"
+	args := []any{}
+	for _, word := range strings.Fields(q) {
+		query += " AND instr(folded,?)>0"
+		args = append(args, word)
+	}
+	rows, e := db.Query(query+" ORDER BY (folded=?) DESC,(instr(folded,?)=1) DESC,folded LIMIT 12", append(args, q, q)...)
 	if e != nil {
 		respond(w, nil, e)
 		return
@@ -296,7 +331,7 @@ func add(w http.ResponseWriter, r *http.Request, id int, i input) error {
 		return fail(400, "Название должно содержать 1–50 символов")
 	}
 	if !i.Other {
-		e := db.QueryRow("SELECT name FROM catalog WHERE folded=?", strings.ToLower(name)).Scan(&name)
+		e := db.QueryRow("SELECT name FROM catalog WHERE folded=?", fold(name)).Scan(&name)
 		if e == sql.ErrNoRows {
 			return fail(400, "Выберите блюдо из каталога или «Другое»")
 		}
@@ -359,6 +394,19 @@ type review struct {
 func reviews(w http.ResponseWriter, r *http.Request) {
 	query := "SELECT d.id,d.name,d.taste,d.looks,d.comment,d.rated,u.first||' '||u.last FROM dishes d JOIN users u ON u.id=d.uid WHERE d.rated IS NOT NULL"
 	args := []any{}
+	if author := r.URL.Query().Get("author"); author != "" {
+		query += " AND d.uid=?"
+		args = append(args, author)
+	}
+	if day := r.URL.Query().Get("day"); day != "" {
+		start, e := dayStart(day)
+		if e != nil {
+			respond(w, nil, e)
+			return
+		}
+		query += " AND d.rated>=? AND d.rated<?"
+		args = append(args, start, start+86400)
+	}
 	if r.URL.Query().Get("mine") == "1" {
 		id, e := userID(r)
 		if e != nil {

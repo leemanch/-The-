@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -15,6 +16,24 @@ import (
 const lifetime = 30 * 24 * 3600
 
 var hashSlots = make(chan struct{}, 2)
+
+// Bound password guesses for the single privileged account across clients.
+var adminAttempts struct {
+	sync.Mutex
+	since time.Time
+	count int
+}
+
+func allowAdminAttempt() bool {
+	adminAttempts.Lock()
+	defer adminAttempts.Unlock()
+	if time.Since(adminAttempts.since) >= time.Minute {
+		adminAttempts.since = time.Now()
+		adminAttempts.count = 0
+	}
+	adminAttempts.count++
+	return adminAttempts.count <= 5
+}
 
 func password(s string, salt []byte) ([]byte, error) {
 	// Bound CPU work when several friends sign in together.
@@ -57,6 +76,9 @@ func finish(w http.ResponseWriter, tx *sql.Tx, id int) error {
 	return nil
 }
 func register(w http.ResponseWriter, r *http.Request, id int, i input) error {
+	if identity(i) == adminIdentity {
+		return fail(409, "Это имя зарезервировано")
+	}
 	if e := credentials(i); e != nil {
 		return e
 	}
@@ -89,6 +111,9 @@ func register(w http.ResponseWriter, r *http.Request, id int, i input) error {
 	return finish(w, tx, int(uid))
 }
 func login(w http.ResponseWriter, r *http.Request, id int, i input) error {
+	if identity(i) == adminIdentity && !allowAdminAttempt() {
+		return fail(429, "Повторите вход через минуту")
+	}
 	if e := credentials(i); e != nil {
 		return e
 	}
