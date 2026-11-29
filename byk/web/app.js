@@ -72,7 +72,11 @@ function auth(login) {
 }
 function home() {
   app.innerHTML =
-    '<div class="home"><a class="btn primary" href="#add"><span aria-hidden="true" class="symbol">+</span>Добавить блюдо</a><a class="btn" href="#rate"><span aria-hidden="true" class="symbol">☆</span>Оценить блюдо</a></div>';
+    `<div class="home">
+      <a class="btn primary" href="#add"><span aria-hidden="true" class="symbol">+</span>Добавить блюдо</a>
+      <a class="btn" href="#rate"><span aria-hidden="true" class="symbol">☆</span>Оценить блюдо</a>
+      <a class="btn" href="#public"><span aria-hidden="true" class="symbol">≡</span>Публичные оценки</a>
+    </div>`;
 }
 function add(favorite = false) {
   app.innerHTML =

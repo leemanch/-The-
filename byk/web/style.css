@@ -39,6 +39,8 @@ a {
 .brand img {
   width: clamp(130px, 40vw, 174px);
   height: auto;
+  /* Hide the thin border captured along the screenshot's right edge. */
+  clip-path: inset(0 1% 0 0);
   mix-blend-mode: screen;
 }
 .review-comment {
