@@ -77,7 +77,8 @@ func main() {
 	mux.HandleFunc("GET /api/reviews", reviews)
 	mux.HandleFunc("GET /api/authors", authors)
 	mux.HandleFunc("GET /api/personal", personal)
-	for path, fn := range map[string]action{"note": saveNote, "favorite": saveFavorite, "favorite/remove": removeFavorite, "admin/edit": adminEdit, "admin/delete": adminDelete} {
+	mux.HandleFunc("GET /api/admin/users", adminUsers)
+	for path, fn := range map[string]action{"note": saveNote, "favorite": saveFavorite, "favorite/remove": removeFavorite, "admin/edit": adminEdit, "admin/delete": adminDelete, "admin/users/rename": adminRenameUser, "admin/users/delete": adminDeleteUser} {
 		mux.HandleFunc("POST /api/"+path, post(path, fn))
 	}
 	for route, fn := range map[string]action{"register": register, "login": login, "logout": logout, "delete": removeUser, "add": add, "rate": rate, "remove": removeDish, "reviews/edit": editReview, "reviews/delete": deleteReview} {

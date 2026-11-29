@@ -100,6 +100,64 @@ func adminEdit(w http.ResponseWriter, r *http.Request, id int, i input) error {
 func adminDelete(w http.ResponseWriter, r *http.Request, id int, i input) error {
 	return change("DELETE FROM dishes WHERE id=? AND rated IS NOT NULL", i.ID)
 }
+
+// The management screen targets ordinary accounts, including users without reviews.
+const ordinaryUser = "NOT EXISTS (SELECT 1 FROM admins WHERE uid=users.id)"
+
+func adminUsers(w http.ResponseWriter, r *http.Request) {
+	id, err := userID(r)
+	if err == nil {
+		err = requireAdmin(id)
+	}
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	rows, err := db.Query("SELECT id,first,last FROM users WHERE " + ordinaryUser + " ORDER BY last,first,id")
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	defer rows.Close()
+	type account struct {
+		ID          int
+		First, Last string
+	}
+	users := []account{}
+	for rows.Next() {
+		var u account
+		if err = rows.Scan(&u.ID, &u.First, &u.Last); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		users = append(users, u)
+	}
+	respond(w, users, rows.Err())
+}
+func adminRenameUser(w http.ResponseWriter, r *http.Request, id int, i input) error {
+	if !validName(i.First) || !validName(i.Last) {
+		return fail(400, "Введите имя и фамилию длиной от 1 до 50 символов")
+	}
+	key := identity(i)
+	if key == adminIdentity {
+		return fail(409, "Это имя зарезервировано")
+	}
+	res, err := db.Exec("UPDATE OR IGNORE users SET first=?,last=?,identity=? WHERE id=? AND "+ordinaryUser, strings.TrimSpace(i.First), strings.TrimSpace(i.Last), key, i.ID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fail(409, "Имя уже занято или аккаунт недоступен. Обновите список.")
+	}
+	return nil
+}
+func adminDeleteUser(w http.ResponseWriter, r *http.Request, id int, i input) error {
+	return change("DELETE FROM users WHERE id=? AND "+ordinaryUser, i.ID)
+}
 func authors(w http.ResponseWriter, r *http.Request) {
 	rows, e := db.Query("SELECT id,first||' '||last FROM users WHERE EXISTS(SELECT 1 FROM dishes WHERE uid=users.id AND rated IS NOT NULL) ORDER BY last,first,id")
 	if e != nil {

@@ -48,9 +48,12 @@ func password(s string, salt []byte) ([]byte, error) {
 func identity(i input) string {
 	return strings.ToLower(strings.TrimSpace(i.Last)) + "\x00" + strings.ToLower(strings.TrimSpace(i.First))
 }
+func validName(s string) bool {
+	return valid(strings.TrimSpace(s), 50) && !strings.ContainsRune(s, 0)
+}
 func credentials(i input) error {
 	n := utf8.RuneCountInString(i.Password)
-	if n < 3 || n > 30 || !valid(strings.TrimSpace(i.First), 50) || !valid(strings.TrimSpace(i.Last), 50) || strings.ContainsRune(i.First+i.Last, 0) {
+	if n < 3 || n > 30 || !validName(i.First) || !validName(i.Last) {
 		return fail(400, "Введите имя и фамилию до 50 символов и пароль от 3 до 30 символов")
 	}
 	return nil

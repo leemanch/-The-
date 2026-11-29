@@ -76,6 +76,7 @@ function home() {
       <a class="btn primary" href="#add"><span aria-hidden="true" class="symbol">+</span>Добавить блюдо</a>
       <a class="btn" href="#rate"><span aria-hidden="true" class="symbol">☆</span>Оценить блюдо</a>
       <a class="btn" href="#public"><span aria-hidden="true" class="symbol">≡</span>Публичные оценки</a>
+      ${user.admin ? '<a class="btn" href="#admin"><span aria-hidden="true" class="symbol">⚙</span>Админ-панель</a>' : ''}
     </div>`;
 }
 function add(favorite = false) {
@@ -220,6 +221,7 @@ async function feed(mine, g, admin = false) {
     (mine
       ? `<h1>${esc(user.first)} ${esc(user.last)}</h1><p>Аккаунт создан ${date(user.created)}</p>${publicLink}<h2>Мои оценки</h2>`
       : admin ? "<h1>Управление оценками</h1>" : "<h1>Публичные оценки</h1>") +
+    (admin ? '<a class="btn" href="#admin">В админ-панель</a>' : '') +
     (mine ? '<a class="btn" href="#personal">Любимые блюда и заметка</a>' + (user.admin ? ' <a class="btn" href="#admin">Админ-панель</a>' : '') : '') +
     '<div class="filters">' + (mine ? '' : '<label>Автор<select id="author"><option value="">Все пользователи</option>' +
       authors.map(a => `<option value="${a.ID}">${esc(a.Name)}</option>`).join("") + '</select></label>') +
@@ -343,6 +345,51 @@ async function personal(g) {
     app.querySelector("[role=status]").textContent = "Заметка сохранена";
   });
 }
+async function manageUsers(g, message = "") {
+  const accounts = await api("admin/users");
+  if (generation !== g) return;
+  app.innerHTML = '<a class="back" href="#admin">В админ-панель</a><h1>Пользователи</h1><p role="status"></p>';
+  app.querySelector("[role=status]").textContent = message;
+  if (!accounts.length) {
+    app.insertAdjacentHTML("beforeend", "<p>Пока нет пользователей.</p>");
+    return;
+  }
+  app.insertAdjacentHTML("beforeend", `
+    <div class="filters"><label>Пользователь<select id="account">
+      <option value="">Выберите пользователя</option>
+    </select></label></div>
+    <form class="form" hidden>
+      <label>Имя<input name="First" required></label>
+      <label>Фамилия<input name="Last" required></label>
+      <small>После сохранения пользователь сможет войти с новым именем и фамилией.</small>
+      <button class="primary" type="submit">Сохранить изменения</button>
+      <button class="quiet" type="button">Удалить пользователя</button>
+    </form>`);
+  const select = app.querySelector("#account");
+  const form = app.querySelector("form");
+  for (const account of accounts) select.add(new Option(account.First + " " + account.Last, account.ID));
+  let selected;
+  select.onchange = () => {
+    selected = accounts.find(account => account.ID === Number(select.value));
+    form.hidden = !selected;
+    errorBox.textContent = "";
+    if (selected) {
+      form.elements.First.value = selected.First;
+      form.elements.Last.value = selected.Last;
+    }
+  };
+  onForm(async values => {
+    await api("admin/users/rename", {ID:selected.ID, ...values});
+    await manageUsers(g, "Имя и фамилия сохранены.");
+  });
+  form.querySelector(".quiet").onclick = async () => {
+    if (!confirm(`Удалить пользователя ${selected.First} ${selected.Last}? Его оценки, список блюд, любимые блюда и заметка будут удалены. Все сеансы входа завершатся.`)) return;
+    try {
+      await api("admin/users/delete", {ID:selected.ID});
+      await manageUsers(g, "Пользователь удалён.");
+    } catch (e) { report(e); }
+  };
+}
 async function render() {
   const g = ++generation;
   errorBox.textContent = "";
@@ -358,7 +405,11 @@ async function render() {
     if (page === "public") await feed(false, g);
     else if (!user) auth(page === "login");
     else if (page === "profile") await feed(true, g);
-    else if (page === "admin" && user.admin) await feed(false, g, true);
+    else if (page === "admin" && user.admin) {
+      app.innerHTML = back + '<h1>Админ-панель</h1><nav class="form" aria-label="Администрирование"><a class="btn" href="#admin-users">Пользователи</a><a class="btn" href="#admin-reviews">Оценки</a></nav>';
+    }
+    else if (page === "admin-reviews" && user.admin) await feed(false, g, true);
+    else if (page === "admin-users" && user.admin) await manageUsers(g);
     else if (page === "personal") await personal(g);
     else if (page === "favorite") add(true);
     else if (page === "add") add();
