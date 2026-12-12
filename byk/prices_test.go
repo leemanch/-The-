@@ -62,4 +62,27 @@ func TestHistoricalDayTotal(t *testing.T) {
 	if response.Code != 200 || result.Kopecks != 31*40000+12345 || result.Missing != 2 || result.Estimated != 31 {
 		t.Fatalf("unexpected day total (%d): %+v", response.Code, result)
 	}
+	t.Run("previously migrated database receives corrected menu prices", func(t *testing.T) {
+		if _, err := db.Exec("DELETE FROM seeds WHERE name='menu-prices-20261212-corrections'"); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{
+			"Соус брусничный с розмарином", "Бабл Ти Вишня-Миндаль Cheese", "Бабл Ти Манго-Маракуйя Cheese",
+			"Картофельная запеканка с грибами и брискетом", "Alasani Valley Askaneli 2024", "Cellar Selection Chardonnay, 2023",
+		} {
+			insert(3, name, start, nil)
+		}
+		insert(3, "Бабл Ти Вишня-Миндаль Cheese", start, 37500)
+		if err := backfillMenuPrices(); err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		dayTotal(response, httptest.NewRequest("GET", "/api/day-total?day=2026-12-12&author=3", nil))
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Kopecks != 7000+39000+39000+37500 || result.Missing != 3 || result.Estimated != 3 {
+			t.Fatalf("unexpected corrected prices: %+v", result)
+		}
+	})
 }

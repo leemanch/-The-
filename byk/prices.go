@@ -50,10 +50,20 @@ func backfillMenuPrices() error {
 		return err
 	}
 	n, err := res.RowsAffected()
-	if err != nil || n == 0 {
+	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec("ALTER TABLE dishes ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if n > 0 {
+		if _, err = tx.Exec("ALTER TABLE dishes ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+	}
+	res, err = tx.Exec("INSERT OR IGNORE INTO seeds VALUES('menu-prices-20261212-corrections')")
+	if err != nil {
+		return err
+	}
+	n, err = res.RowsAffected()
+	if err != nil || n == 0 {
 		return err
 	}
 	rows, err := tx.Query("SELECT DISTINCT name FROM dishes WHERE price_kopecks IS NULL")
