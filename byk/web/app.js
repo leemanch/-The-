@@ -100,7 +100,28 @@ function add(favorite = false) {
   }
   if (!favorite) {
     app.querySelector("[type=submit]").insertAdjacentHTML("beforebegin",
-      '<label>Цена, ₽ <small>· по желанию</small><input name="Price" inputmode="decimal" placeholder="Например, 450,50"></label>');
+      '<label hidden id="portion-label">Порция<select id="portion"></select></label><label>Цена, ₽ <small id="price-hint">· по желанию</small><input name="Price" inputmode="decimal" placeholder="Например, 450,50"></label>');
+  }
+  const price = app.querySelector('[name="Price"]');
+  const portion = app.querySelector("#portion");
+  function showPrices(options = []) {
+    if (!price) return;
+    portion.replaceChildren();
+    portion.parentElement.hidden = options.length < 2;
+    price.value = "";
+    const hint = app.querySelector("#price-hint");
+    hint.textContent = "· по желанию";
+    if (!options.length) return;
+    if (options.length > 1) portion.add(new Option("Выберите порцию", ""));
+    for (const option of options) {
+      portion.add(new Option([option.portion, rubles.format(option.kopecks / 100)].filter(Boolean).join(" · "), option.kopecks));
+    }
+    const update = () => {
+      price.value = portion.value === "" ? "" : String(Number(portion.value) / 100).replace(".", ",");
+      hint.textContent = options.length === 1 && options[0].portion ? "· по меню, " + options[0].portion : "· по меню";
+    };
+    portion.onchange = update;
+    update();
   }
   let chosen = "",
     other = false,
@@ -109,14 +130,15 @@ function add(favorite = false) {
     const n = ++seq;
     chosen = "";
     other = false;
+    showPrices();
     custom.hidden = true;
     field.required = false;
     choices.replaceChildren();
-    const names = await api("catalog?q=" + encodeURIComponent(q.value));
+    const names = await api("catalog?prices=1&q=" + encodeURIComponent(q.value));
     if (n !== seq) return;
     if (!names.length)
       choices.textContent = favorite ? "Совпадений нет." : "Совпадений нет. Можно выбрать «Другое».";
-    for (const name of names) {
+    for (const {Name: name, Prices: options} of names) {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = name;
@@ -125,7 +147,8 @@ function add(favorite = false) {
         chosen = name;
         q.value = name;
         choices.replaceChildren();
-        app.querySelector("[type=submit]").focus();
+        showPrices(options || []);
+        (portion && !portion.parentElement.hidden ? portion : app.querySelector("[type=submit]")).focus();
       };
       choices.append(b);
     }
@@ -137,6 +160,7 @@ function add(favorite = false) {
   app.querySelector("#other").onclick = () => {
     seq++;
     other = true;
+    showPrices();
     chosen = "";
     field.value = q.value;
     choices.replaceChildren();
@@ -154,6 +178,7 @@ function add(favorite = false) {
     }
     if (!other && !chosen) throw Error("Выберите подсказку или «Другое»");
     const raw = data.Price.trim();
+    if (!portion.parentElement.hidden && !portion.value && !raw) throw Error("Выберите порцию или укажите цену по чеку.");
     if (raw && !/^\d{1,6}([.,]\d{1,2})?$/.test(raw)) throw Error("Введите цену от 0 до 999 999,99 ₽, до двух знаков после запятой.");
     const PriceKopecks = raw ? Math.round(Number(raw.replace(",", ".")) * 100) : null;
     await api("add", { Name: other ? data.Name : chosen, Other: other, PriceKopecks });
@@ -302,6 +327,22 @@ async function feed(mine, g, admin = false) {
           summary.className = "date";
           summary.textContent = r.Author;
           group.append(summary);
+          const total = document.createElement("p");
+          total.setAttribute("role", "status");
+          group.append(total);
+          group.ontoggle = async () => {
+            if (!group.open) return;
+            total.textContent = "Считаем сумму…";
+            try {
+              const params = new URLSearchParams({author: r.AuthorID, day: day.split(".").reverse().join("-")});
+              const sum = await api("day-total?" + params);
+              const lines = [sum.Kopecks == null ? "За день · нет цен" :
+                (sum.Missing ? "По известным ценам · " : "Итого за день · ") + rubles.format(sum.Kopecks / 100)];
+              if (sum.Missing) lines.push("Без цены: " + sum.Missing);
+              if (sum.Estimated) lines.push("С ценой из меню от 12.12.2026: " + sum.Estimated);
+              total.textContent = lines.join(". ");
+            } catch (e) { total.textContent = "Не удалось получить сумму. Откройте список ещё раз."; }
+          };
           currentGroup.append(group);
           authorGroups.set(r.AuthorID, group);
         }

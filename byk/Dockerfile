@@ -2,7 +2,7 @@ FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY *.go catalog.txt ./
+COPY *.go catalog.txt menu-prices.json ./
 COPY web/ ./web/
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/byk . && mkdir -p /out/data
 

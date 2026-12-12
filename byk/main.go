@@ -63,6 +63,8 @@ func main() {
 	must(err)
 	must(seedCatalog())
 	must(migratePrice())
+	must(loadMenuPrices())
+	must(backfillMenuPrices())
 	if len(os.Args) == 2 && os.Args[1] == "set-admin" {
 		must(configureAdmin())
 		return
@@ -78,6 +80,7 @@ func main() {
 	mux.HandleFunc("GET /api/state", state)
 	mux.HandleFunc("GET /api/catalog", catalog)
 	mux.HandleFunc("GET /api/reviews", reviews)
+	mux.HandleFunc("GET /api/day-total", dayTotal)
 	mux.HandleFunc("GET /api/authors", authors)
 	mux.HandleFunc("GET /api/personal", personal)
 	mux.HandleFunc("GET /api/notes", listNotes)
@@ -313,6 +316,18 @@ func catalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	names, e := searchCatalog(q)
+	if e == nil && r.URL.Query().Get("prices") == "1" {
+		type item struct {
+			Name   string
+			Prices []menuPrice
+		}
+		items := make([]item, 0, len(names))
+		for _, name := range names {
+			items = append(items, item{name, menuPrices[fold(name)]})
+		}
+		respond(w, items, nil)
+		return
+	}
 	respond(w, names, e)
 }
 func add(w http.ResponseWriter, r *http.Request, id int, i input) error {
@@ -327,6 +342,9 @@ func add(w http.ResponseWriter, r *http.Request, id int, i input) error {
 		}
 		if e != nil {
 			return e
+		}
+		if i.PriceKopecks == nil {
+			i.PriceKopecks = singlePrice(name)
 		}
 	}
 	if i.PriceKopecks != nil && (*i.PriceKopecks < 0 || *i.PriceKopecks > 99999999) {

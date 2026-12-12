@@ -3,6 +3,7 @@
 !go.mod
 !go.sum
 !catalog.txt
+!menu-prices.json
 !*.go
 !web
 !web/**
