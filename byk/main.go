@@ -61,6 +61,7 @@ func main() {
 	must(err)
 	_, err = db.Exec(schema)
 	must(err)
+	must(migrateLogins())
 	must(seedCatalog())
 	must(migratePrice())
 	must(loadMenuPrices())
@@ -78,6 +79,7 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/state", state)
+	mux.HandleFunc("POST /api/set-login", post("set-login", setLogin))
 	mux.HandleFunc("GET /api/catalog", catalog)
 	mux.HandleFunc("GET /api/reviews", reviews)
 	mux.HandleFunc("GET /api/public-day", publicDay)
@@ -193,10 +195,10 @@ func readCatalog(tx *sql.Tx, source io.Reader) error {
 }
 
 type input struct {
-	PriceKopecks                              *int64
-	First, Last, Password, Name, Comment, Day string
-	Other                                     bool
-	ID, Taste, Looks                          int
+	PriceKopecks                                     *int64
+	First, Last, Login, Password, Name, Comment, Day string
+	Other                                            bool
+	ID, Taste, Looks                                 int
 }
 type problem struct {
 	status int
@@ -283,10 +285,10 @@ func state(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, e)
 		return
 	}
-	var first, last string
+	var first, last, login string
 	var created int64
 	var admin bool
-	e = db.QueryRow("SELECT first,last,created,EXISTS(SELECT 1 FROM admins WHERE uid=users.id) FROM users WHERE id=?", uid).Scan(&first, &last, &created, &admin)
+	e = db.QueryRow("SELECT first,last,identity,created,EXISTS(SELECT 1 FROM admins WHERE uid=users.id) FROM users WHERE id=?", uid).Scan(&first, &last, &login, &created, &admin)
 	if e != nil {
 		respond(w, nil, e)
 		return
@@ -306,7 +308,7 @@ func state(w http.ResponseWriter, r *http.Request) {
 		}
 		q = append(q, d)
 	}
-	respond(w, map[string]any{"first": first, "last": last, "created": created, "queue": q, "admin": admin}, rows.Err())
+	respond(w, map[string]any{"first": first, "last": last, "login": login, "created": created, "queue": q, "admin": admin}, rows.Err())
 }
 func fold(s string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "ё", "е")
@@ -376,23 +378,45 @@ func change(query string, args ...any) error {
 func removeDish(w http.ResponseWriter, r *http.Request, id int, i input) error {
 	return change("DELETE FROM dishes WHERE uid=? AND id=? AND rated IS NULL", id, i.ID)
 }
-func validateReview(i input) error {
-	if i.Taste < 1 || i.Taste > 10 || i.Looks < 1 || i.Looks > 10 || utf8.RuneCountInString(i.Comment) > 1000 {
-		return fail(400, "Выберите две оценки от 1 до 10 и комментарий до 1000 символов")
+func normalizeComment(text string) string {
+	lines := strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029'
+	})
+	nonempty := lines[:0]
+	for _, line := range lines {
+		if words := strings.Fields(line); len(words) > 0 {
+			nonempty = append(nonempty, strings.Join(words, " "))
+		}
+	}
+	return strings.Join(nonempty, "\n")
+}
+
+func (i *input) validateComment() error {
+	i.Comment = normalizeComment(i.Comment)
+	if utf8.RuneCountInString(i.Comment) > 100 || strings.Count(i.Comment, "\n") > 2 {
+		return fail(400, "Сократите комментарий до 100 символов и 3 строк.")
 	}
 	return nil
 }
+
+func (i *input) validateReview() error {
+	if i.Taste < 1 || i.Taste > 10 || i.Looks < 1 || i.Looks > 10 {
+		return fail(400, "Выберите две оценки от 1 до 10")
+	}
+	return i.validateComment()
+}
+
 func rate(w http.ResponseWriter, r *http.Request, id int, i input) error {
-	if err := validateReview(i); err != nil {
+	if err := i.validateReview(); err != nil {
 		return err
 	}
-	return change("UPDATE dishes SET taste=?,looks=?,comment=?,rated=? WHERE uid=? AND id=? AND rated IS NULL", i.Taste, i.Looks, strings.TrimSpace(i.Comment), time.Now().Unix(), id, i.ID)
+	return change("UPDATE dishes SET taste=?,looks=?,comment=?,rated=? WHERE uid=? AND id=? AND rated IS NULL", i.Taste, i.Looks, i.Comment, time.Now().Unix(), id, i.ID)
 }
 func editReview(w http.ResponseWriter, r *http.Request, id int, i input) error {
-	if err := validateReview(i); err != nil {
+	if err := i.validateReview(); err != nil {
 		return err
 	}
-	return change("UPDATE dishes SET taste=?,looks=?,comment=? WHERE uid=? AND id=? AND rated IS NOT NULL", i.Taste, i.Looks, strings.TrimSpace(i.Comment), id, i.ID)
+	return change("UPDATE dishes SET taste=?,looks=?,comment=? WHERE uid=? AND id=? AND rated IS NOT NULL", i.Taste, i.Looks, i.Comment, id, i.ID)
 }
 func deleteReview(w http.ResponseWriter, r *http.Request, id int, i input) error {
 	return change("DELETE FROM dishes WHERE uid=? AND id=? AND rated IS NOT NULL", id, i.ID)
@@ -455,6 +479,7 @@ func reviews(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, e)
 			return
 		}
+		v.Comment = normalizeComment(v.Comment)
 		a = append(a, v)
 	}
 	respond(w, a, rows.Err())

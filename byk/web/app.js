@@ -62,9 +62,22 @@ function go(page) {
   if (location.hash === "#" + page) render();
   else location.hash = page;
 }
+function loginField(existing) {
+  const hint = existing
+    ? "Если вы ещё не выбирали логин, введите фамилию и имя через пробел."
+    : "До 50 символов. Буквы, цифры, точка, дефис или подчёркивание.";
+  return `<label>Логин<input name="Login" required autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="login-hint"></label>
+    <small id="login-hint">${hint}</small>`;
+}
 function auth(login) {
   const title = login ? "Вход" : "Регистрация";
-  app.innerHTML = `<nav class="tabs" aria-label="Аккаунт"><a href="#register" class="${login ? "" : "active"}">Регистрация</a><a href="#login" class="${login ? "active" : ""}">Вход</a></nav><h1>${title}</h1><form class="form"><label>Фамилия<input name="Last" autocomplete="family-name" required></label><label>Имя<input name="First" autocomplete="given-name" required></label><label>Пароль<input name="Password" type="password" required autocomplete="${login ? "current-password" : "new-password"}" aria-describedby="hint"></label><small id="hint">От 3 до 30 символов</small><button type="submit" class="primary">${login ? "Войти" : "Создать аккаунт"}</button></form>${publicLink}`;
+  const names = login ? "" : `<label>Фамилия<input name="Last" autocomplete="family-name" required></label>
+    <label>Имя<input name="First" autocomplete="given-name" required></label>`;
+  app.innerHTML = `<nav class="tabs" aria-label="Аккаунт"><a href="#register" class="${login ? "" : "active"}">Регистрация</a><a href="#login" class="${login ? "active" : ""}">Вход</a></nav>
+    <h1>${title}</h1><form class="form">${names}${loginField(login)}
+    <label>Пароль<input name="Password" type="password" required autocomplete="${login ? "current-password" : "new-password"}"></label>
+    ${login ? "" : "<small>От 3 до 30 символов</small>"}
+    <button type="submit" class="primary">${login ? "Войти" : "Создать аккаунт"}</button></form>${publicLink}`;
   onForm(async (data) => {
     await api(login ? "login" : "register", data);
     go("home");
@@ -79,6 +92,45 @@ function home() {
       ${user.admin ? '<a class="btn" href="#admin"><span aria-hidden="true" class="symbol">⚙</span>Админ-панель</a>' : ''}
     </div>`;
 }
+const commentField = `<label>Комментарий <small>· по желанию</small>
+  <textarea name="Comment" rows="3" aria-describedby="comment-limit"></textarea>
+  <small id="comment-limit"></small></label>`;
+
+function setupComment() {
+  const field = app.querySelector('textarea[name="Comment"]');
+  const hint = app.querySelector("#comment-limit");
+  function compact(text) {
+    return text.replace(/[\r\u0085\u2028\u2029]/g, "\n")
+      .replace(/[^\S\n]+/g, " ").replace(/ *\n[ \n]*/g, "\n").trimStart();
+  }
+  function update() {
+    const raw = field.value;
+    const text = compact(raw);
+    if (text !== raw) {
+      const cursor = compact(raw.slice(0, field.selectionStart)).length;
+      field.value = text;
+      field.setSelectionRange(cursor, cursor);
+    }
+    const trimmed = text.trimEnd();
+    const length = Array.from(trimmed).length;
+    const lines = trimmed.split("\n").length;
+    const error = length > 100 || lines > 3 ? "Сократите комментарий до 100 символов и 3 строк." : "";
+    field.setCustomValidity(error);
+    field.setAttribute("aria-invalid", String(Boolean(error)));
+    hint.textContent = error || `${length}/100 символов · до 3 строк`;
+  }
+  field.addEventListener("input", event => { if (!event.isComposing) update(); });
+  field.addEventListener("compositionend", update);
+  update();
+}
+
+function commentHTML(text) {
+  if (!text) return "";
+  const chars = Array.from(text);
+  const preview = chars.length > 100 ? chars.slice(0, 99).join("") + "…" : text;
+  return `<p class="muted review-comment">${esc(preview)}</p>`;
+}
+
 function add(favorite = false) {
   app.innerHTML =
     back +
@@ -95,7 +147,8 @@ function add(favorite = false) {
     app.querySelector("#queue").remove();
     app.querySelector(".foot").remove();
     const submit = app.querySelector("[type=submit]");
-    submit.insertAdjacentHTML("beforebegin", '<label>Комментарий · по желанию<textarea name="Comment" rows="3"></textarea></label>');
+    submit.insertAdjacentHTML("beforebegin", commentField);
+    setupComment();
     submit.textContent = "Сохранить в любимых";
   }
   if (!favorite) {
@@ -220,7 +273,7 @@ function rate(existing, admin = false) {
   }
   app.innerHTML =
     (existing ? '<button class="quiet" id="cancel-edit">Отмена</button><p class="muted">Изменение оценки</p>' : back + `<p class="muted">Осталось оценить · ${user.queue.length}</p>`) +
-    `<h1>${esc(d.Name)}</h1>${priceLabel(d)}<form class="form">${scale("Taste", "Вкус")}${scale("Looks", "Внешний вид")}<label>Комментарий <small>· по желанию</small><textarea name="Comment" rows="3"></textarea></label><small>Оценки и комментарий будут видны всем под вашим именем.</small><button class="primary" type="submit">${existing ? "Сохранить изменения" : user.queue.length === 1 ? "Завершить" : "Продолжить"}</button></form>`;
+    `<h1>${esc(d.Name)}</h1>${priceLabel(d)}<form class="form">${scale("Taste", "Вкус")}${scale("Looks", "Внешний вид")}${commentField}<small>Оценки и комментарий будут видны всем под вашим именем.</small><button class="primary" type="submit">${existing ? "Сохранить изменения" : user.queue.length === 1 ? "Завершить" : "Продолжить"}</button></form>`;
   if (existing) {
     const fields = app.querySelector("form").elements;
     fields.Taste.value = existing.Taste;
@@ -234,6 +287,7 @@ function rate(existing, admin = false) {
     app.focus();
     window.scrollTo(0, 0);
   }
+  setupComment();
   onForm(async (v) => {
     await api(admin ? "admin/edit" : existing ? "reviews/edit" : "rate", {
       ID: d.ID,
@@ -248,7 +302,7 @@ function rate(existing, admin = false) {
   });
 }
 function reviewHTML(r, heading = "h3") {
-  return `<article class="review"><${heading}>${esc(r.Name)}</${heading}>${priceLabel(r)}<p class="metrics"><span>Вкус <b>${r.Taste}/10</b></span><span>Внешний вид <b>${r.Looks}/10</b></span></p>${r.Comment ? `<p class="muted review-comment">${esc(r.Comment)}</p>` : ""}</article>`;
+  return `<article class="review"><${heading}>${esc(r.Name)}</${heading}>${priceLabel(r)}<p class="metrics"><span>Вкус <b>${r.Taste}/10</b></span><span>Внешний вид <b>${r.Looks}/10</b></span></p>${commentHTML(r.Comment)}</article>`;
 }
 async function feed(mine, g, admin = false) {
   const [section, query] = location.hash.slice(1).split("?");
@@ -259,7 +313,10 @@ async function feed(mine, g, admin = false) {
   app.innerHTML =
     (user ? back : '<a class="back" href="#login">Войти</a>') +
     (mine
-      ? `<h1>${esc(user.first)} ${esc(user.last)}</h1><p>Аккаунт создан ${date(user.created)}</p>${publicLink}<h2>Мои оценки</h2>`
+      ? `<h1>${esc(user.first)} ${esc(user.last)}</h1><p>Аккаунт создан ${date(user.created)}</p>
+        <p class="profile-login">Логин · ${esc(user.login)}</p>
+        ${user.login.includes(" ") ? '<a class="btn" href="#set-login">Выбрать логин</a>' : ""}
+        ${publicLink}<h2>Мои оценки</h2>`
       : admin ? "<h1>Управление оценками</h1>" : "<h1>Публичные оценки</h1>") +
     (admin ? '<a class="btn" href="#admin">В админ-панель</a>' : '') +
     (mine ? '<a class="btn" href="#personal">Любимые блюда</a> <a class="btn" href="#notes">Заметки</a>' + (user.admin ? ' <a class="btn" href="#admin">Админ-панель</a>' : '') : '') +
@@ -409,7 +466,7 @@ async function personal(g) {
   for (const item of data.favorites) {
     const card = document.createElement("article");
     card.className = "review";
-    card.innerHTML = `<h3>${esc(item.Name)}</h3><p class="review-comment muted">${esc(item.Comment)}</p><button>Убрать из любимых</button>`;
+    card.innerHTML = `<h3>${esc(item.Name)}</h3>${commentHTML(item.Comment)}<button>Убрать из любимых</button>`;
     card.querySelector("button").onclick = async () => {
       try { await api("favorite/remove",{ID:item.ID}); card.remove(); if (!list.children.length) list.textContent = "Пока нет любимых блюд."; }
       catch (e) { report(e); }
@@ -465,13 +522,12 @@ async function manageUsers(g, message = "") {
     <form class="form" hidden>
       <label>Имя<input name="First" required></label>
       <label>Фамилия<input name="Last" required></label>
-      <small>После сохранения пользователь сможет войти с новым именем и фамилией.</small>
       <button class="primary" type="submit">Сохранить изменения</button>
       <button class="quiet" type="button">Удалить пользователя</button>
     </form>`);
   const select = app.querySelector("#account");
   const form = app.querySelector("form");
-  for (const account of accounts) select.add(new Option(account.First + " " + account.Last, account.ID));
+  for (const account of accounts) select.add(new Option(account.First + " " + account.Last + " · " + account.Login, account.ID));
   let selected;
   select.onchange = () => {
     selected = accounts.find(account => account.ID === Number(select.value));
@@ -509,6 +565,16 @@ async function render() {
     if (page === "public") await publicVisits(g);
     else if (!user) auth(page === "login");
     else if (page === "profile") await feed(true, g);
+    else if (page === "set-login" && user.login.includes(" ")) {
+      app.innerHTML = `<a class="back" href="#profile">В профиль</a><h1>Выбрать логин</h1>
+        <form class="form">${loginField(false)}
+        <small>Логин можно выбрать один раз. В следующий раз введите его и свой прежний пароль.</small>
+        <button type="submit" class="primary">Сохранить логин</button></form>`;
+      onForm(async data => {
+        await api("set-login", data);
+        go("profile");
+      });
+    }
     else if (page === "admin" && user.admin) {
       app.innerHTML = back + '<h1>Админ-панель</h1><nav class="form" aria-label="Администрирование"><a class="btn" href="#admin-users">Пользователи</a><a class="btn" href="#admin-reviews">Оценки</a></nav>';
     }

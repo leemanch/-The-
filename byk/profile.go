@@ -12,7 +12,9 @@ import (
 	"unicode/utf8"
 )
 
-const adminIdentity = "admin\x00admin"
+func reservedName(i input) bool {
+	return loginKey(i.First) == adminIdentity && loginKey(i.Last) == adminIdentity
+}
 
 func configureAdmin() error {
 	sc := bufio.NewScanner(os.Stdin)
@@ -87,7 +89,7 @@ func dayStart(s string) (int64, error) {
 	return t.Unix(), nil
 }
 func adminEdit(w http.ResponseWriter, r *http.Request, id int, i input) error {
-	if e := validateReview(i); e != nil {
+	if e := i.validateReview(); e != nil {
 		return e
 	}
 	ts, e := dayStart(i.Day)
@@ -95,7 +97,7 @@ func adminEdit(w http.ResponseWriter, r *http.Request, id int, i input) error {
 		return e
 	}
 	// Preserve the original Moscow time within the newly selected day.
-	return change("UPDATE dishes SET taste=?,looks=?,comment=?,rated=?+((rated+10800)%86400) WHERE id=? AND rated IS NOT NULL", i.Taste, i.Looks, strings.TrimSpace(i.Comment), ts, i.ID)
+	return change("UPDATE dishes SET taste=?,looks=?,comment=?,rated=?+((rated+10800)%86400) WHERE id=? AND rated IS NOT NULL", i.Taste, i.Looks, i.Comment, ts, i.ID)
 }
 func adminDelete(w http.ResponseWriter, r *http.Request, id int, i input) error {
 	return change("DELETE FROM dishes WHERE id=? AND rated IS NOT NULL", i.ID)
@@ -113,20 +115,20 @@ func adminUsers(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	rows, err := db.Query("SELECT id,first,last FROM users WHERE " + ordinaryUser + " ORDER BY last,first,id")
+	rows, err := db.Query("SELECT id,first,last,identity FROM users WHERE " + ordinaryUser + " ORDER BY last,first,id")
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
 	defer rows.Close()
 	type account struct {
-		ID          int
-		First, Last string
+		ID                 int
+		First, Last, Login string
 	}
 	users := []account{}
 	for rows.Next() {
 		var u account
-		if err = rows.Scan(&u.ID, &u.First, &u.Last); err != nil {
+		if err = rows.Scan(&u.ID, &u.First, &u.Last, &u.Login); err != nil {
 			respond(w, nil, err)
 			return
 		}
@@ -138,22 +140,10 @@ func adminRenameUser(w http.ResponseWriter, r *http.Request, id int, i input) er
 	if !validName(i.First) || !validName(i.Last) {
 		return fail(400, "Введите имя и фамилию длиной от 1 до 50 символов")
 	}
-	key := identity(i)
-	if key == adminIdentity {
+	if reservedName(i) {
 		return fail(409, "Это имя зарезервировано")
 	}
-	res, err := db.Exec("UPDATE OR IGNORE users SET first=?,last=?,identity=? WHERE id=? AND "+ordinaryUser, strings.TrimSpace(i.First), strings.TrimSpace(i.Last), key, i.ID)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return fail(409, "Имя уже занято или аккаунт недоступен. Обновите список.")
-	}
-	return nil
+	return change("UPDATE users SET first=?,last=? WHERE id=? AND "+ordinaryUser, strings.TrimSpace(i.First), strings.TrimSpace(i.Last), i.ID)
 }
 func adminDeleteUser(w http.ResponseWriter, r *http.Request, id int, i input) error {
 	return change("DELETE FROM users WHERE id=? AND "+ordinaryUser, i.ID)
@@ -209,6 +199,7 @@ func personal(w http.ResponseWriter, r *http.Request) {
 			respond(w, nil, e)
 			return
 		}
+		v.Comment = normalizeComment(v.Comment)
 		items = append(items, v)
 	}
 	respond(w, map[string]any{"note": note, "favorites": items}, rows.Err())
@@ -221,10 +212,10 @@ func saveNote(w http.ResponseWriter, r *http.Request, id int, i input) error {
 	return e
 }
 func saveFavorite(w http.ResponseWriter, r *http.Request, id int, i input) error {
-	if utf8.RuneCountInString(i.Comment) > 1000 {
-		return fail(400, "До 1000 символов")
+	if err := i.validateComment(); err != nil {
+		return err
 	}
-	res, e := db.Exec("INSERT INTO favorites(uid,name,comment) SELECT ?,name,? FROM catalog WHERE folded=? ON CONFLICT(uid,name) DO UPDATE SET comment=excluded.comment", id, strings.TrimSpace(i.Comment), fold(i.Name))
+	res, e := db.Exec("INSERT INTO favorites(uid,name,comment) SELECT ?,name,? FROM catalog WHERE folded=? ON CONFLICT(uid,name) DO UPDATE SET comment=excluded.comment", id, i.Comment, fold(i.Name))
 	if e != nil {
 		return e
 	}

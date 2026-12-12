@@ -206,6 +206,7 @@ button:hover,
   border-top: 1px solid #444;
   padding: 10px 0;
 }
+.profile-login,
 .row span,
 article {
   overflow-wrap: anywhere;
@@ -316,6 +317,19 @@ details[open] > .date::after { transform: rotate(225deg); }
 }
 .review p {
   white-space: pre-wrap;
+}
+.review .review-comment {
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-height: 1.5;
+  max-height: 4.5em;
+  overflow: hidden;
+}
+textarea[aria-invalid="true"] + #comment-limit {
+  color: #fff;
+  font-weight: 700;
 }
 .metrics {
   display: flex;

@@ -62,6 +62,7 @@ func visitParticipants(ctx context.Context, tx *sql.Tx, day string) ([]visitPart
 			people = append(people, visitParticipant{ID: id, Name: name})
 		}
 		person := &people[len(people)-1]
+		dish.Comment = normalizeComment(dish.Comment)
 		person.Dishes = append(person.Dishes, dish)
 		if dish.PriceKopecks == nil {
 			person.Missing++
