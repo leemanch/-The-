@@ -80,6 +80,8 @@ func main() {
 	mux.HandleFunc("GET /api/state", state)
 	mux.HandleFunc("GET /api/catalog", catalog)
 	mux.HandleFunc("GET /api/reviews", reviews)
+	mux.HandleFunc("GET /api/public-day", publicDay)
+	mux.HandleFunc("GET /api/personal-day-totals", personalDayTotals)
 	mux.HandleFunc("GET /api/day-total", dayTotal)
 	mux.HandleFunc("GET /api/authors", authors)
 	mux.HandleFunc("GET /api/personal", personal)

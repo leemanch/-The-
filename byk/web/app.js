@@ -247,9 +247,13 @@ function rate(existing, admin = false) {
     else await render();
   });
 }
+function reviewHTML(r, heading = "h3") {
+  return `<article class="review"><${heading}>${esc(r.Name)}</${heading}>${priceLabel(r)}<p class="metrics"><span>Вкус <b>${r.Taste}/10</b></span><span>Внешний вид <b>${r.Looks}/10</b></span></p>${r.Comment ? `<p class="muted review-comment">${esc(r.Comment)}</p>` : ""}</article>`;
+}
 async function feed(mine, g, admin = false) {
   const [section, query] = location.hash.slice(1).split("?");
   const filters = new URLSearchParams(query);
+  const personalTotals = mine ? await api("personal-day-totals") : {};
   const authors = mine ? [] : await api("authors");
   if (g !== generation) return;
   app.innerHTML =
@@ -308,6 +312,14 @@ async function feed(mine, g, admin = false) {
         const summary = document.createElement("summary");
         summary.className = "date";
         summary.textContent = day;
+        const total = personalTotals[day.split(".").reverse().join("-")];
+        if (total) {
+          const amount = document.createElement("small");
+          amount.className = "profile-day-sum";
+          amount.textContent = total.Kopecks == null ? "Нет цен" :
+            (total.Missing ? "По известным ценам · " : "Итого · ") + rubles.format(total.Kopecks / 100);
+          summary.append(amount);
+        }
         group.append(summary);
         target.append(group);
         currentGroup = group;
@@ -350,7 +362,7 @@ async function feed(mine, g, admin = false) {
       }
       container.insertAdjacentHTML(
         "beforeend",
-        `<article class="review"><h3>${esc(r.Name)}</h3>${priceLabel(r)}<p class="metrics"><span>Вкус <b>${r.Taste}/10</b></span><span>Внешний вид <b>${r.Looks}/10</b></span></p>${r.Comment ? `<p class="muted review-comment">${esc(r.Comment)}</p>` : ""}</article>`,
+        reviewHTML(r),
       );
       if (mine || admin) {
         const controls = document.createElement("div");
@@ -494,7 +506,7 @@ async function render() {
       ? (Array.from(user.first)[0] + Array.from(user.last)[0]).toLocaleUpperCase("ru")
       : "";
     const page = location.hash.slice(1).split("?")[0];
-    if (page === "public") await feed(false, g);
+    if (page === "public") await publicVisits(g);
     else if (!user) auth(page === "login");
     else if (page === "profile") await feed(true, g);
     else if (page === "admin" && user.admin) {
