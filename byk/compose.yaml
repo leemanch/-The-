@@ -1,7 +1,6 @@
 services:
   app:
-    image: the-byk:local
-    build: .
+    image: ${BYK_IMAGE:-ghcr.io/leemanch/ratingthebyk:main}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${PORT:-28741}:8080"
