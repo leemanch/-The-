@@ -4,7 +4,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go catalog.txt ./
 COPY web/ ./web/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/byk . && mkdir -p /out/data
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/byk . && mkdir -p /out/data
 
 FROM scratch
 COPY --from=build /out/byk /byk

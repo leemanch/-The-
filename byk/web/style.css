@@ -265,6 +265,8 @@ article {
   padding: 10px 4px;
   letter-spacing: 0;
 }
+.author-group { margin-left: .75rem; border-left: 1px solid #444; padding-left: .75rem; }
+.author-group > summary { font-weight: 500; }
 .date::-webkit-details-marker { display: none; }
 .date::after {
   content: "";

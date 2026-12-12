@@ -98,6 +98,10 @@ function add(favorite = false) {
     submit.insertAdjacentHTML("beforebegin", '<label>Комментарий · по желанию<textarea name="Comment" rows="3"></textarea></label>');
     submit.textContent = "Сохранить в любимых";
   }
+  if (!favorite) {
+    app.querySelector("[type=submit]").insertAdjacentHTML("beforebegin",
+      '<label>Цена, ₽ <small>· по желанию</small><input name="Price" inputmode="decimal" placeholder="Например, 450,50"></label>');
+  }
   let chosen = "",
     other = false,
     seq = 0;
@@ -149,7 +153,10 @@ function add(favorite = false) {
       return;
     }
     if (!other && !chosen) throw Error("Выберите подсказку или «Другое»");
-    await api("add", { Name: other ? data.Name : chosen, Other: other });
+    const raw = data.Price.trim();
+    if (raw && !/^\d{1,6}([.,]\d{1,2})?$/.test(raw)) throw Error("Введите цену от 0 до 999 999,99 ₽, до двух знаков после запятой.");
+    const PriceKopecks = raw ? Math.round(Number(raw.replace(",", ".")) * 100) : null;
+    await api("add", { Name: other ? data.Name : chosen, Other: other, PriceKopecks });
     await render();
     app.querySelector("#query")?.focus();
   });
@@ -159,7 +166,7 @@ function add(favorite = false) {
   user.queue.forEach((d) => {
     const row = document.createElement("div");
     row.className = "row";
-    row.innerHTML = `<span>${esc(d.Name)}</span><button class="quiet" aria-label="Убрать ${esc(d.Name)}">Убрать</button>`;
+    row.innerHTML = `<span>${esc(d.Name)} ${priceLabel(d)}</span><button class="quiet" aria-label="Убрать ${esc(d.Name)}">Убрать</button>`;
     row.querySelector("button").onclick = async () => {
       try {
         await api("remove", { ID: d.ID });
@@ -170,6 +177,10 @@ function add(favorite = false) {
     };
     queue.append(row);
   });
+}
+const rubles = new Intl.NumberFormat("ru-RU", {style:"currency",currency:"RUB",minimumFractionDigits:0});
+function priceLabel(dish) {
+  return dish.PriceKopecks == null ? "" : `<small>${rubles.format(dish.PriceKopecks / 100)}</small>`;
 }
 function scale(name, title) {
   return `<fieldset class="score"><legend>${title}</legend><div class="scale">${Array.from({ length: 10 }, (_, i) => `<label><input type="radio" name="${name}" value="${i + 1}" required>${i + 1}</label>`).join("")}</div></fieldset>`;
@@ -184,7 +195,7 @@ function rate(existing, admin = false) {
   }
   app.innerHTML =
     (existing ? '<button class="quiet" id="cancel-edit">Отмена</button><p class="muted">Изменение оценки</p>' : back + `<p class="muted">Осталось оценить · ${user.queue.length}</p>`) +
-    `<h1>${esc(d.Name)}</h1><form class="form">${scale("Taste", "Вкус")}${scale("Looks", "Внешний вид")}<label>Комментарий <small>· по желанию</small><textarea name="Comment" rows="3"></textarea></label><small>Оценки и комментарий будут видны всем под вашим именем.</small><button class="primary" type="submit">${existing ? "Сохранить изменения" : user.queue.length === 1 ? "Завершить" : "Продолжить"}</button></form>`;
+    `<h1>${esc(d.Name)}</h1>${priceLabel(d)}<form class="form">${scale("Taste", "Вкус")}${scale("Looks", "Внешний вид")}<label>Комментарий <small>· по желанию</small><textarea name="Comment" rows="3"></textarea></label><small>Оценки и комментарий будут видны всем под вашим именем.</small><button class="primary" type="submit">${existing ? "Сохранить изменения" : user.queue.length === 1 ? "Завершить" : "Продолжить"}</button></form>`;
   if (existing) {
     const fields = app.querySelector("form").elements;
     fields.Taste.value = existing.Taste;
@@ -222,7 +233,7 @@ async function feed(mine, g, admin = false) {
       ? `<h1>${esc(user.first)} ${esc(user.last)}</h1><p>Аккаунт создан ${date(user.created)}</p>${publicLink}<h2>Мои оценки</h2>`
       : admin ? "<h1>Управление оценками</h1>" : "<h1>Публичные оценки</h1>") +
     (admin ? '<a class="btn" href="#admin">В админ-панель</a>' : '') +
-    (mine ? '<a class="btn" href="#personal">Любимые блюда и заметка</a>' + (user.admin ? ' <a class="btn" href="#admin">Админ-панель</a>' : '') : '') +
+    (mine ? '<a class="btn" href="#personal">Любимые блюда</a> <a class="btn" href="#notes">Заметки</a>' + (user.admin ? ' <a class="btn" href="#admin">Админ-панель</a>' : '') : '') +
     '<div class="filters">' + (mine ? '' : '<label>Автор<select id="author"><option value="">Все пользователи</option>' +
       authors.map(a => `<option value="${a.ID}">${esc(a.Name)}</option>`).join("") + '</select></label>') +
     '<label>Дата оценки<input type="date" id="day"></label><button id="reset-filters">Сбросить фильтры</button></div>' +
@@ -240,6 +251,7 @@ async function feed(mine, g, admin = false) {
   const target = app.querySelector("#feed"),
     more = app.querySelector("#more");
   let before = "", currentGroup;
+  const authorGroups = new Map();
   async function load() {
     if (more.disabled) return;
     more.disabled = true;
@@ -264,6 +276,7 @@ async function feed(mine, g, admin = false) {
     for (const r of rows) {
       const day = reviewDate.format(r.Date * 1000);
       if (currentGroup?.dataset.day !== day) {
+        authorGroups.clear();
         const group = document.createElement("details");
         group.open = Boolean(filters.get("day"));
         group.dataset.day = day;
@@ -279,15 +292,30 @@ async function feed(mine, g, admin = false) {
           }
         };
       }
-      currentGroup.insertAdjacentHTML(
+      let container = currentGroup;
+      if (!mine) {
+        if (!authorGroups.has(r.AuthorID)) {
+          const group = document.createElement("details");
+          group.className = "author-group";
+          group.open = Boolean(filters.get("author"));
+          const summary = document.createElement("summary");
+          summary.className = "date";
+          summary.textContent = r.Author;
+          group.append(summary);
+          currentGroup.append(group);
+          authorGroups.set(r.AuthorID, group);
+        }
+        container = authorGroups.get(r.AuthorID);
+      }
+      container.insertAdjacentHTML(
         "beforeend",
-        `<article class="review"><h3>${esc(r.Name)}</h3>${mine ? "" : `<small>${esc(r.Author)}</small>`}<p class="metrics"><span>Вкус <b>${r.Taste}/10</b></span><span>Внешний вид <b>${r.Looks}/10</b></span></p>${r.Comment ? `<p class="muted review-comment">${esc(r.Comment)}</p>` : ""}</article>`,
+        `<article class="review"><h3>${esc(r.Name)}</h3>${priceLabel(r)}<p class="metrics"><span>Вкус <b>${r.Taste}/10</b></span><span>Внешний вид <b>${r.Looks}/10</b></span></p>${r.Comment ? `<p class="muted review-comment">${esc(r.Comment)}</p>` : ""}</article>`,
       );
       if (mine || admin) {
         const controls = document.createElement("div");
         controls.className = "actions";
         controls.innerHTML = '<button type="button">Изменить</button><button type="button" class="quiet">Удалить</button>';
-        currentGroup.lastElementChild.append(controls);
+        container.lastElementChild.append(controls);
         controls.firstElementChild.onclick = () => rate(r, admin);
         controls.lastElementChild.onclick = async () => {
           if (!window.confirm(`Удалить оценку блюда «${r.Name}»?`)) return;
@@ -322,9 +350,7 @@ async function personal(g) {
   const data = await api("personal");
   if (g !== generation) return;
   app.innerHTML = '<a class="back" href="#profile">В профиль</a><h1>Любимые блюда</h1><div id="favorites"></div>' +
-    '<a class="btn" href="#favorite">Добавить любимое блюдо</a><h2>Личная заметка</h2>' +
-    '<form class="form"><label>Что попробовать в следующий раз<textarea name="Comment" rows="4"></textarea></label>' +
-    '<button type="submit" class="primary">Сохранить заметку</button><small role="status"></small></form>';
+    '<a class="btn" href="#favorite">Добавить любимое блюдо</a>';
   const list = app.querySelector("#favorites");
   if (!data.favorites.length) list.textContent = "Пока нет любимых блюд.";
   for (const item of data.favorites) {
@@ -337,12 +363,37 @@ async function personal(g) {
     };
     list.append(card);
   }
-  const note = app.querySelector("textarea");
-  note.value = data.note;
-  note.oninput = () => app.querySelector("[role=status]").textContent = "";
+}
+async function notes(g) {
+  const items = await api("notes");
+  if (g !== generation) return;
+  app.innerHTML = '<a class="back" href="#profile">В профиль</a><h1>Заметки</h1>' +
+    '<form class="form"><label>Текст заметки<textarea name="Comment" required rows="3"></textarea></label>' +
+    '<button type="submit" class="primary">Добавить заметку</button><button type="button" hidden>Отмена</button></form><div id="notes-list"></div>';
+  const form = app.querySelector("form");
+  const submit = form.querySelector("[type=submit]");
+  const cancel = form.querySelector("[type=button]");
+  const list = app.querySelector("#notes-list");
+  let editing = null;
+  cancel.onclick = () => { editing = null; form.reset(); submit.textContent = "Добавить заметку"; cancel.hidden = true; };
+  if (!items.length) list.textContent = "Пока нет заметок.";
+  for (const n of items) {
+    const card = document.createElement("article");
+    card.className = "review";
+    card.innerHTML = `<p>${esc(n.Body)}</p><div class="actions"><button>Изменить</button><button class="quiet">Удалить</button></div>`;
+    card.querySelector("button").onclick = () => {
+      editing = n.ID; form.elements.Comment.value = n.Body; submit.textContent = "Сохранить изменения";
+      cancel.hidden = false; form.elements.Comment.focus();
+    };
+    card.querySelector(".quiet").onclick = async () => {
+      if (!confirm("Удалить эту заметку?")) return;
+      try { await api("notes/delete",{ID:n.ID}); await render(); } catch(e) { report(e); }
+    };
+    list.append(card);
+  }
   onForm(async v => {
-    await api("note",v);
-    app.querySelector("[role=status]").textContent = "Заметка сохранена";
+    await api(editing === null ? "notes/create" : "notes/edit", {...v,ID:editing});
+    await render();
   });
 }
 async function manageUsers(g, message = "") {
@@ -411,6 +462,7 @@ async function render() {
     else if (page === "admin-reviews" && user.admin) await feed(false, g, true);
     else if (page === "admin-users" && user.admin) await manageUsers(g);
     else if (page === "personal") await personal(g);
+    else if (page === "notes") await notes(g);
     else if (page === "favorite") add(true);
     else if (page === "add") add();
     else if (page === "rate") rate();

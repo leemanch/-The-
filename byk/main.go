@@ -41,6 +41,8 @@ CREATE INDEX IF NOT EXISTS user_dishes ON dishes(uid,rated,id);
 CREATE INDEX IF NOT EXISTS recent ON dishes(rated DESC,id DESC);
 CREATE TABLE IF NOT EXISTS admins(uid INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS notes(uid INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS extra_notes(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS extra_notes_owner ON extra_notes(uid,id);
 CREATE TABLE IF NOT EXISTS favorites(id INTEGER PRIMARY KEY, uid INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, name TEXT NOT NULL, comment TEXT NOT NULL, UNIQUE(uid,name));
 `
 
@@ -60,6 +62,7 @@ func main() {
 	_, err = db.Exec(schema)
 	must(err)
 	must(seedCatalog())
+	must(migratePrice())
 	if len(os.Args) == 2 && os.Args[1] == "set-admin" {
 		must(configureAdmin())
 		return
@@ -77,6 +80,10 @@ func main() {
 	mux.HandleFunc("GET /api/reviews", reviews)
 	mux.HandleFunc("GET /api/authors", authors)
 	mux.HandleFunc("GET /api/personal", personal)
+	mux.HandleFunc("GET /api/notes", listNotes)
+	for path, fn := range map[string]action{"notes/create": createNote, "notes/edit": editNote, "notes/delete": deleteNote} {
+		mux.HandleFunc("POST /api/"+path, post(path, fn))
+	}
 	mux.HandleFunc("GET /api/admin/users", adminUsers)
 	for path, fn := range map[string]action{"note": saveNote, "favorite": saveFavorite, "favorite/remove": removeFavorite, "admin/edit": adminEdit, "admin/delete": adminDelete, "admin/users/rename": adminRenameUser, "admin/users/delete": adminDeleteUser} {
 		mux.HandleFunc("POST /api/"+path, post(path, fn))
@@ -181,6 +188,7 @@ func readCatalog(tx *sql.Tx, source io.Reader) error {
 }
 
 type input struct {
+	PriceKopecks                              *int64
 	First, Last, Password, Name, Comment, Day string
 	Other                                     bool
 	ID, Taste, Looks                          int
@@ -255,8 +263,9 @@ func cookie(w http.ResponseWriter, t string, age int) {
 }
 
 type dish struct {
-	ID   int
-	Name string
+	PriceKopecks *int64
+	ID           int
+	Name         string
 }
 
 func state(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +286,7 @@ func state(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, e)
 		return
 	}
-	rows, e := db.Query("SELECT id,name FROM dishes WHERE uid=? AND rated IS NULL ORDER BY id", uid)
+	rows, e := db.Query("SELECT id,name,price_kopecks FROM dishes WHERE uid=? AND rated IS NULL ORDER BY id", uid)
 	if e != nil {
 		respond(w, nil, e)
 		return
@@ -286,7 +295,7 @@ func state(w http.ResponseWriter, r *http.Request) {
 	q := []dish{}
 	for rows.Next() {
 		var d dish
-		if e = rows.Scan(&d.ID, &d.Name); e != nil {
+		if e = rows.Scan(&d.ID, &d.Name, &d.PriceKopecks); e != nil {
 			respond(w, nil, e)
 			return
 		}
@@ -303,28 +312,8 @@ func catalog(w http.ResponseWriter, r *http.Request) {
 		respond(w, []string{}, nil)
 		return
 	}
-	query := "SELECT name FROM catalog WHERE 1=1"
-	args := []any{}
-	for _, word := range strings.Fields(q) {
-		query += " AND instr(folded,?)>0"
-		args = append(args, word)
-	}
-	rows, e := db.Query(query+" ORDER BY (folded=?) DESC,(instr(folded,?)=1) DESC,folded LIMIT 12", append(args, q, q)...)
-	if e != nil {
-		respond(w, nil, e)
-		return
-	}
-	defer rows.Close()
-	a := []string{}
-	for rows.Next() {
-		var s string
-		if e = rows.Scan(&s); e != nil {
-			respond(w, nil, e)
-			return
-		}
-		a = append(a, s)
-	}
-	respond(w, a, rows.Err())
+	names, e := searchCatalog(q)
+	respond(w, names, e)
 }
 func add(w http.ResponseWriter, r *http.Request, id int, i input) error {
 	name := strings.TrimSpace(i.Name)
@@ -340,7 +329,10 @@ func add(w http.ResponseWriter, r *http.Request, id int, i input) error {
 			return e
 		}
 	}
-	res, e := db.Exec("INSERT INTO dishes(uid,name) SELECT ?,? WHERE (SELECT count(*) FROM dishes WHERE uid=? AND rated IS NULL)<100", id, name, id)
+	if i.PriceKopecks != nil && (*i.PriceKopecks < 0 || *i.PriceKopecks > 99999999) {
+		return fail(400, "Цена должна быть от 0 до 999 999,99 ₽")
+	}
+	res, e := db.Exec("INSERT INTO dishes(uid,name,price_kopecks) SELECT ?,?,? WHERE (SELECT count(*) FROM dishes WHERE uid=? AND rated IS NULL)<100", id, name, i.PriceKopecks, id)
 	if e != nil {
 		return e
 	}
@@ -387,13 +379,15 @@ func deleteReview(w http.ResponseWriter, r *http.Request, id int, i input) error
 }
 
 type review struct {
+	AuthorID              int
+	PriceKopecks          *int64
 	ID, Taste, Looks      int
 	Date                  int64
 	Name, Author, Comment string
 }
 
 func reviews(w http.ResponseWriter, r *http.Request) {
-	query := "SELECT d.id,d.name,d.taste,d.looks,d.comment,d.rated,u.first||' '||u.last FROM dishes d JOIN users u ON u.id=d.uid WHERE d.rated IS NOT NULL"
+	query := "SELECT d.id,d.name,d.taste,d.looks,d.comment,d.rated,u.last||' '||u.first,u.id,d.price_kopecks FROM dishes d JOIN users u ON u.id=d.uid WHERE d.rated IS NOT NULL"
 	args := []any{}
 	if author := r.URL.Query().Get("author"); author != "" {
 		query += " AND d.uid=?"
@@ -437,7 +431,7 @@ func reviews(w http.ResponseWriter, r *http.Request) {
 	a := []review{}
 	for rows.Next() {
 		var v review
-		if e = rows.Scan(&v.ID, &v.Name, &v.Taste, &v.Looks, &v.Comment, &v.Date, &v.Author); e != nil {
+		if e = rows.Scan(&v.ID, &v.Name, &v.Taste, &v.Looks, &v.Comment, &v.Date, &v.Author, &v.AuthorID, &v.PriceKopecks); e != nil {
 			respond(w, nil, e)
 			return
 		}
